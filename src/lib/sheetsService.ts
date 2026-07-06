@@ -17,6 +17,10 @@ export const auth = getAuth(app);
 export const provider = new GoogleAuthProvider();
 provider.addScope('https://www.googleapis.com/auth/drive.file');
 provider.addScope('https://www.googleapis.com/auth/spreadsheets');
+provider.addScope('https://www.googleapis.com/auth/calendar');
+provider.addScope('https://www.googleapis.com/auth/gmail.send');
+provider.addScope('https://www.googleapis.com/auth/gmail.readonly');
+provider.setCustomParameters({ prompt: 'consent' });
 
 // Flags & token caches
 let isSigningIn = false;
@@ -98,7 +102,7 @@ export const listSpreadsheets = async (token: string): Promise<Array<{ id: strin
     });
 
     if (!response.ok) {
-      throw new Error(`Drive API error: ${response.statusText}`);
+      throw new Error(`Drive API error: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();
@@ -127,7 +131,7 @@ export const createSpreadsheet = async (token: string, title: string): Promise<{
     });
 
     if (!response.ok) {
-      throw new Error(`Sheets API error while creating sheet: ${response.statusText}`);
+      throw new Error(`Sheets API error while creating sheet: ${response.status} ${response.statusText}`);
     }
 
     const sheetData = await response.json();
@@ -288,7 +292,7 @@ export const readSheetValues = async (token: string, spreadsheetId: string, rang
           return fbData.values || [];
         }
       }
-      throw new Error(`Sheets API read error: ${response.statusText}`);
+      throw new Error(`Sheets API read error: ${response.status} ${response.statusText}`);
     }
 
     const data = await response.json();

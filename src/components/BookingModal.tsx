@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SERVICES_DATA } from '../data';
 import { Service, Booking } from '../types';
+import { getBusySlotsFromCalendar, BlockedSlot, ensureSaloonBookingsCalendar } from '../lib/calendarService';
 import { 
   X, Calendar, Clock, User, Phone, Mail, 
-  ChevronRight, ChevronLeft, Check, Sparkles, Loader2, ArrowLeft, Crown
+  ChevronRight, ChevronLeft, Check, Sparkles, Loader2, ArrowLeft, Crown, AlertTriangle
 } from 'lucide-react';
 
 interface BookingModalProps {
@@ -33,14 +34,19 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // 1: Service (if not preselected), 2: Date, 3: Time, 4: Details, 5: Summary, 6: Loading, 7: Success
   const [step, setStep] = useState<number>(1);
   const [existingBookings, setExistingBookings] = useState<Booking[]>([]);
+  const [blockedSlots, setBlockedSlots] = useState<BlockedSlot[]>([]);
+  const [gcalBusySlots, setGcalBusySlots] = useState<string[]>([]);
+  const [isLoadingGCalSlots, setIsLoadingGCalSlots] = useState<boolean>(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
 
   // Custom Calendar state
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(new Date());
   
-  // Standard available time slots
+  // Standard available time slots from 9:00 AM to 11:00 PM (Monday to Saturday)
   const TIME_SLOTS = [
-    "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", 
-    "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"
+    "9:00 AM", "10:00 AM", "11:00 AM", "12:00 PM", "1:00 PM", "2:00 PM", 
+    "3:00 PM", "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM", "8:00 PM", 
+    "9:00 PM", "10:00 PM"
   ];
 
   // Fetch bookings from LocalStorage to manage busy states and block double-bookings
@@ -55,14 +61,64 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     }
   };
 
+  const loadBlockedSlots = () => {
+    const stored = localStorage.getItem('alex_saloon_blocked_slots');
+    if (stored) {
+      try {
+        setBlockedSlots(JSON.parse(stored));
+      } catch (e) {
+        console.error("Error parsing blocked slots from LocalStorage", e);
+      }
+    } else {
+      setBlockedSlots([]);
+    }
+  };
+
   useEffect(() => {
     loadBookings();
+    loadBlockedSlots();
   }, [isOpen]);
+
+  // Fetch real-time busy slots from Google Calendar if the token is available
+  useEffect(() => {
+    if (selectedDate && isOpen) {
+      const token = sessionStorage.getItem('alex_saloon_sheets_token');
+      
+      if (token) {
+        setIsLoadingGCalSlots(true);
+        ensureSaloonBookingsCalendar(token)
+          .then(calId => {
+            return getBusySlotsFromCalendar(token, calId, selectedDate, TIME_SLOTS);
+          })
+          .then(busy => {
+            setGcalBusySlots(busy);
+          })
+          .catch(err => {
+            console.error('Failed to get GCal busy slots inside BookingModal:', err);
+            setGcalBusySlots([]);
+            const is401 = err?.message?.includes('401') || err?.message?.includes('UNAUTHENTICATED') || err?.status === 401;
+            if (is401) {
+              sessionStorage.removeItem('alex_saloon_sheets_token');
+            } else if (err?.message?.includes('403') || err?.message?.includes('insufficient') || err?.message?.includes('Permission')) {
+              setBookingError("Google Account connected but lacks Google Calendar access permissions. Click 'Sync Console' in the menu or footer, select 'Logout', then sign in again and be sure to check the box to allow calendar permissions.");
+            }
+          })
+          .finally(() => {
+            setIsLoadingGCalSlots(false);
+          });
+      } else {
+        setGcalBusySlots([]);
+      }
+    } else {
+      setGcalBusySlots([]);
+    }
+  }, [selectedDate, isOpen]);
 
   // Handle pre-selection of service
   useEffect(() => {
     if (isOpen) {
       loadBookings();
+      loadBlockedSlots();
       
       // Handle preselected service
       if (preselectedServiceId) {
@@ -139,21 +195,85 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     return checkDate < today;
   };
 
-  // Check if a time slot is already booked for the selected date
+  // Check if a time slot is already booked for the selected date or blocked
   const isTimeSlotBooked = (time: string) => {
-    return existingBookings.some(b => b.date === selectedDate && b.time === time);
+    // 1. Locally booked by a customer
+    const isBookedLocally = existingBookings.some(b => b.date === selectedDate && b.time === time);
+    if (isBookedLocally) return true;
+
+    // 2. Manually blocked by the owner
+    const isBlockedManually = blockedSlots.some(s => s.date === selectedDate && s.time === time);
+    if (isBlockedManually) return true;
+
+    // 3. Busy on connected Google Calendar
+    if (gcalBusySlots.includes(time)) return true;
+
+    return false;
   };
 
   // Handle Booking submission
-  const handleConfirmBooking = () => {
+  const handleConfirmBooking = async () => {
     if (!selectedService || !selectedDate || !selectedTime || !customerName || !customerPhone || !customerEmail) {
       return;
     }
 
+    setBookingError(null);
     setStep(6); // Step 6: Beautiful Loading state
 
-    setTimeout(() => {
-      // Create new booking object
+    try {
+      // 1. Time / Day validations (Not Friday, Not Sunday, must be Monday to Saturday)
+      const [y, m, d] = selectedDate.split('-').map(num => parseInt(num, 10));
+      const checkDate = new Date(y, m - 1, d);
+      const dayOfWeek = checkDate.getDay();
+
+      if (dayOfWeek === 5) {
+        throw new Error("Salon is closed on Fridays. No bookings allowed.");
+      }
+      if (dayOfWeek === 0) {
+        throw new Error("Salon is closed on Sundays. No bookings allowed.");
+      }
+
+      // Ensure the time is within 9:00 AM to 11:00 PM (Monday to Saturday)
+      if (!TIME_SLOTS.includes(selectedTime)) {
+        throw new Error("Bookings are only allowed between 9:00 AM and 11:00 PM.");
+      }
+
+      // 2. Local conflicts check
+      const isBookedLocally = existingBookings.some(b => b.date === selectedDate && b.time === selectedTime);
+      if (isBookedLocally) {
+        throw new Error("This time slot has already been booked in our salon.");
+      }
+
+      const isBlockedManually = blockedSlots.some(s => s.date === selectedDate && s.time === selectedTime);
+      if (isBlockedManually) {
+        throw new Error("This time slot is marked as closed/blocked by the owner.");
+      }
+
+      // 3. Google Calendar Real-Time verification
+      const token = sessionStorage.getItem('alex_saloon_sheets_token');
+      let isTokenValid = true;
+      let calId = 'primary';
+      if (token) {
+        try {
+          calId = await ensureSaloonBookingsCalendar(token);
+          const busy = await getBusySlotsFromCalendar(token, calId, selectedDate, TIME_SLOTS);
+          if (busy.includes(selectedTime)) {
+            throw new Error("This slot is already marked as busy/reserved in our Google Calendar.");
+          }
+        } catch (err: any) {
+          console.warn("Google Calendar check skipped or failed:", err);
+          const is401 = err?.message?.includes('401') || err?.message?.includes('UNAUTHENTICATED') || err?.status === 401;
+          if (is401) {
+            sessionStorage.removeItem('alex_saloon_sheets_token');
+            isTokenValid = false;
+          }
+          if (err?.message?.includes("already marked as busy")) {
+            throw err;
+          }
+        }
+      }
+
+      // All checks passed! Proceed with booking creation
       const newBooking: Booking = {
         id: `book-${Date.now()}`,
         serviceId: selectedService.id,
@@ -185,24 +305,69 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       // Try to auto-sync to Google Sheets in real-time if configured
       const autoSync = localStorage.getItem('alex_saloon_autosync') === 'true';
       const spreadsheetId = localStorage.getItem('alex_saloon_spreadsheet_id');
-      const token = sessionStorage.getItem('alex_saloon_sheets_token');
 
-      if (autoSync && spreadsheetId && token) {
-        import('../lib/sheetsService').then(({ appendBookingToSheet }) => {
-          appendBookingToSheet(token, spreadsheetId, newBooking)
+      if (autoSync && spreadsheetId && token && isTokenValid) {
+        const { appendBookingToSheet } = await import('../lib/sheetsService');
+        await appendBookingToSheet(token, spreadsheetId, newBooking)
+          .then(success => {
+            if (success) {
+              console.log('Successfully auto-synced booking to Google Sheets!');
+            } else {
+              console.warn('Auto-sync failed. Check sheet permissions or link state.');
+            }
+          })
+          .catch(err => {
+            console.error('Error auto-syncing to Google Sheets:', err);
+            const is401 = err?.message?.includes('401') || err?.message?.includes('UNAUTHENTICATED') || err?.status === 401;
+            if (is401) {
+              sessionStorage.removeItem('alex_saloon_sheets_token');
+            }
+          });
+      }
+
+      // Always sync to Google Calendar "Saloon bookings" if Google account is connected
+      if (token && isTokenValid) {
+        try {
+          const { createCalendarEvent } = await import('../lib/calendarService');
+          await createCalendarEvent(token, calId, newBooking)
             .then(success => {
               if (success) {
-                console.log('Successfully auto-synced booking to Google Sheets!');
+                console.log('Successfully synced booking to Saloon Bookings Google Calendar!');
               } else {
-                console.warn('Auto-sync failed. Check sheet permissions or link state.');
+                console.warn('Sync to Saloon Bookings Google Calendar failed.');
               }
             })
-            .catch(err => console.error('Error auto-syncing to Google Sheets:', err));
-        });
+            .catch(err => console.error('Error syncing to Google Calendar:', err));
+
+          // Auto-send confirmation email via Gmail if enabled (defaults to true)
+          const gmailAutoSend = localStorage.getItem('alex_saloon_gmail_autosend') !== 'false';
+          if (gmailAutoSend) {
+            const { sendBookingEmail } = await import('../lib/gmailService');
+            await sendBookingEmail(token, newBooking)
+              .then(success => {
+                if (success) {
+                  console.log('Successfully dispatched booking confirmation email via Gmail!');
+                } else {
+                  console.warn('Gmail booking confirmation failed.');
+                }
+              })
+              .catch(err => console.error('Error sending confirmation email via Gmail:', err));
+          }
+        } catch (err: any) {
+          console.error("Failed to execute calendar/gmail background syncing:", err);
+          const is401 = err?.message?.includes('401') || err?.message?.includes('UNAUTHENTICATED') || err?.status === 401;
+          if (is401) {
+            sessionStorage.removeItem('alex_saloon_sheets_token');
+          }
+        }
       }
 
       setStep(7); // Show Success State!
-    }, 2000); // 2 seconds high end loading spinner
+    } catch (err: any) {
+      console.error("Booking validation error:", err);
+      setBookingError(err.message || "The requested time slot is not available. Please choose another.");
+      setStep(3); // Go back to step 3 (choose time slot) so they can pick a free slot
+    }
   };
 
   // Calculate price after promo code discounts
@@ -316,23 +481,34 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           ))}
           {days.map((day) => {
             const isPast = isPastDay(day);
+            const checkDate = new Date(year, month, day);
+            const isFriday = checkDate.getDay() === 5;
+            const isSunday = checkDate.getDay() === 0;
             const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
             const isSelected = selectedDate === dateStr;
+            const isDisabled = isPast || isFriday || isSunday;
 
             return (
               <button
                 key={`day-${day}`}
-                disabled={isPast}
+                disabled={isDisabled}
                 onClick={() => selectCalendarDay(day)}
-                className={`h-10 flex items-center justify-center text-xs transition-all duration-300 rounded-none border font-mono cursor-pointer ${
+                className={`h-11 flex flex-col items-center justify-center text-xs transition-all duration-300 rounded-none border font-mono cursor-pointer ${
                   isPast
                     ? 'text-gray-600 border-transparent cursor-not-allowed opacity-30'
+                    : isFriday
+                    ? 'text-red-400/70 border-red-900/20 bg-red-950/10 cursor-not-allowed opacity-60'
+                    : isSunday
+                    ? 'text-red-400/50 border-red-950/5 bg-red-950/5 cursor-not-allowed opacity-40'
                     : isSelected
                     ? 'bg-gold border-gold text-luxury-black font-semibold shadow-[0_0_12px_rgba(212,175,55,0.4)]'
                     : 'bg-luxury-black/30 border-white/5 hover:border-gold text-white hover:text-gold'
                 }`}
+                title={isFriday ? "Friday - Salon Closed" : isSunday ? "Sunday - Salon Closed" : undefined}
               >
-                {day}
+                <span>{day}</span>
+                {isFriday && <span className="text-[7px] text-red-400/80 -mt-0.5 font-sans tracking-tighter">Closed</span>}
+                {isSunday && <span className="text-[7px] text-red-400/50 -mt-0.5 font-sans tracking-tighter">Closed</span>}
               </button>
             );
           })}
@@ -437,14 +613,27 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                   <ArrowLeft className="w-3.5 h-3.5" /> Back
                 </button>
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-gold" />
-                  <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-gold">Step 3 of 5 • Time Slot</span>
+                  {isLoadingGCalSlots ? (
+                    <Loader2 className="w-4 h-4 text-gold animate-spin" />
+                  ) : (
+                    <Clock className="w-4 h-4 text-gold" />
+                  )}
+                  <span className="text-[10px] font-mono uppercase tracking-[0.3em] text-gold">
+                    {isLoadingGCalSlots ? 'Verifying Calendar Slots...' : 'Step 3 of 5 • Time Slot'}
+                  </span>
                 </div>
               </div>
 
               <h4 className="text-xs uppercase tracking-widest text-gold font-mono mb-4">
                 Selected Date: <span className="text-white font-sans">{getDayName(selectedDate)}</span>
               </h4>
+
+              {bookingError && (
+                <div className="mb-4 p-3 border border-red-500/20 bg-red-500/5 text-red-400 text-xs font-mono flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                  <span>{bookingError}</span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {TIME_SLOTS.map((time) => {

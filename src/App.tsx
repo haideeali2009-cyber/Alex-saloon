@@ -21,8 +21,28 @@ export default function App() {
   const [appLoading, setAppLoading] = useState(true);
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [showSheetsSync, setShowSheetsSync] = useState(false);
   const [preselectedService, setPreselectedService] = useState<string | null>(null);
   const [preselectedCode, setPreselectedCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Determine if sheets sync option should be shown (e.g. only to the owner)
+    const isDev = (import.meta as any).env?.DEV || 
+                  window.location.hostname.includes('localhost') || 
+                  window.location.hostname.includes('127.0.0.1') ||
+                  window.location.hostname.includes('ais-dev-') ||
+                  window.location.hostname.includes('asia-east1.run.app'); // AI Studio development server hosting
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const hasAdminParam = urlParams.get('admin') === 'true';
+    const isStoredAdmin = localStorage.getItem('alex_saloon_admin') === 'true';
+
+    if (hasAdminParam) {
+      localStorage.setItem('alex_saloon_admin', 'true');
+    }
+
+    setShowSheetsSync(isDev || hasAdminParam || isStoredAdmin);
+  }, []);
 
   // Smooth fade-in or setup once preloader completes
   const handlePreloaderComplete = () => {
@@ -81,6 +101,7 @@ export default function App() {
           <Navbar 
             onOpenBooking={handleOpenGeneralBooking} 
             onOpenSheetsSync={() => setSheetsModalOpen(true)}
+            showSheetsSync={showSheetsSync}
           />
 
           {/* Core Body Sections */}
@@ -122,6 +143,7 @@ export default function App() {
           <Footer 
             onOpenBooking={handleOpenGeneralBooking} 
             onOpenSheetsSync={() => setSheetsModalOpen(true)}
+            showSheetsSync={showSheetsSync}
           />
 
           {/* Floating WhatsApp reservation trigger */}

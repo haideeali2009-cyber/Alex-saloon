@@ -5,9 +5,10 @@ import { Crown, ArrowUpRight, Instagram, Facebook, MessageCircle, FileSpreadshee
 interface FooterProps {
   onOpenBooking: () => void;
   onOpenSheetsSync: () => void;
+  showSheetsSync?: boolean;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onOpenBooking, onOpenSheetsSync }) => {
+export const Footer: React.FC<FooterProps> = ({ onOpenBooking, onOpenSheetsSync, showSheetsSync = false }) => {
   const currentYear = new Date().getFullYear();
 
   const handleScrollTo = (id: string) => {
@@ -132,15 +133,6 @@ export const Footer: React.FC<FooterProps> = ({ onOpenBooking, onOpenSheetsSync 
                   </button>
                 </li>
               ))}
-              <li>
-                <button
-                  onClick={onOpenSheetsSync}
-                  className="text-xs text-gold hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors font-mono"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Google Sheets Sync</span>
-                </button>
-              </li>
             </ul>
           </div>
 
@@ -172,7 +164,7 @@ export const Footer: React.FC<FooterProps> = ({ onOpenBooking, onOpenSheetsSync 
           <div>
             © {currentYear} ALEX SALOON. All Rights Reserved.
           </div>
-          <div className="flex gap-6">
+          <div className="flex gap-6 items-center">
             <a href="#" className="hover:text-gold transition-colors">Privacy Charter</a>
             <a href="#" className="hover:text-gold transition-colors">Terms of Luxury</a>
             <a href="#" className="hover:text-gold transition-colors">Accessibility Code</a>

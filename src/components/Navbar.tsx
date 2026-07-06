@@ -5,9 +5,10 @@ import { Menu, X, Crown, CalendarCheck, FileSpreadsheet } from 'lucide-react';
 interface NavbarProps {
   onOpenBooking: () => void;
   onOpenSheetsSync: () => void;
+  showSheetsSync?: boolean;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onOpenBooking, onOpenSheetsSync }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onOpenBooking, onOpenSheetsSync, showSheetsSync = false }) => {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
@@ -116,16 +117,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenBooking, onOpenSheetsSync 
               ))}
             </ul>
 
-            {/* Google Sheets Sync Button */}
-            <button
-              onClick={onOpenSheetsSync}
-              className="px-4 py-2.5 bg-[#121212]/50 border border-white/10 hover:border-gold hover:bg-gold text-gray-300 hover:text-luxury-black font-medium text-xs uppercase tracking-widest transition-all duration-300 rounded-none relative overflow-hidden group flex items-center gap-2 cursor-pointer"
-              title="Sync bookings to Google Sheets"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-gold group-hover:scale-110 transition-transform duration-300" />
-              <span className="hidden xl:inline">Sheets Sync</span>
-            </button>
-
             {/* Premium Gold Accent Book Now Button */}
             <button
               onClick={onOpenBooking}
@@ -179,16 +170,6 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenBooking, onOpenSheetsSync 
               className="w-full py-3.5 bg-gold text-luxury-black font-semibold text-xs uppercase tracking-widest text-center shadow-[0_4px_20px_rgba(212,175,55,0.3)] hover:shadow-[0_6px_30px_rgba(212,175,55,0.5)] transition-all duration-300 cursor-pointer"
             >
               Book Appointment Now
-            </button>
-            <button
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onOpenSheetsSync();
-              }}
-              className="w-full py-3 bg-transparent border border-white/25 hover:border-gold text-white hover:text-gold font-semibold text-xs uppercase tracking-widest text-center transition-all duration-300 flex justify-center items-center gap-2 cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-gold" />
-              <span>Google Sheets Sync</span>
             </button>
           </motion.div>
         )}
