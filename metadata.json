@@ -1,0 +1,6 @@
+{
+  "name": "Alex Saloon",
+  "description": "A premium, luxury, and minimal single page website for Alex Saloon, featuring modern grooming services, an interactive booking system, elegant micro-interactions, and a gold-accented black aesthetic.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
